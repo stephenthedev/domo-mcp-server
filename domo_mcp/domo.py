@@ -20,19 +20,42 @@ app = Server("domo-mcp-server")
 class DomoClient:
     def __init__(self, logger: logging.Logger):
         """Initialize the DomoClient with environment variables and constants."""
-        self.DOMO_HOST = os.getenv("DOMO_HOST")
+        self.DOMO_HOST = os.getenv("DOMO_HOST", "api.domo.com")
         self.DOMO_DEVELOPER_TOKEN = os.getenv("DOMO_DEVELOPER_TOKEN")
-        self.DOMO_API_BASE = f"https://{self.DOMO_HOST}/api"
+        self.DOMO_CLIENT_ID = os.getenv("DOMO_CLIENT_ID")
+        self.DOMO_CLIENT_SECRET = os.getenv("DOMO_CLIENT_SECRET")
+        # OAuth uses api.domo.com; developer token uses the instance host
+        if self.DOMO_CLIENT_ID and self.DOMO_CLIENT_SECRET:
+            self.DOMO_API_BASE = "https://api.domo.com"
+            self._access_token = self._fetch_oauth_token()
+        else:
+            self.DOMO_API_BASE = f"https://{self.DOMO_HOST}/api"
+            self._access_token = None
         self.logger = logger
+
+    def _fetch_oauth_token(self) -> str:
+        """Exchange client credentials for an OAuth access token."""
+        resp = requests.post(
+            "https://api.domo.com/oauth/token?grant_type=client_credentials",
+            auth=(self.DOMO_CLIENT_ID, self.DOMO_CLIENT_SECRET),
+        )
+        resp.raise_for_status()
+        return resp.json()["access_token"]
 
     async def make_request(
         self, url: str, method: str, data: dict = None
     ) -> dict[str, Any] | None:
         """Make a request to the Domo API with proper error handling."""
-        headers = {
-            "X-DOMO-Developer-Token": self.DOMO_DEVELOPER_TOKEN,
-            "Accept": "application/json",
-        }
+        if self._access_token:
+            headers = {
+                "Authorization": f"bearer {self._access_token}",
+                "Accept": "application/json",
+            }
+        else:
+            headers = {
+                "X-DOMO-Developer-Token": self.DOMO_DEVELOPER_TOKEN,
+                "Accept": "application/json",
+            }
 
         full_url = f"{self.DOMO_API_BASE}{url}"
 
@@ -58,7 +81,7 @@ class DomoClient:
     async def get_dataset_metadata(self, dataset_id: str) -> str:
         """Get metadata for a Domo dataset."""
         try:
-            url = f"/data/v3/datasources/{dataset_id}?part=core"
+            url = f"/v1/datasets/{dataset_id}"
             data = await self.make_request(url, "GET")
 
             if not data:
@@ -73,14 +96,14 @@ class DomoClient:
     async def get_dataset_schema(self, dataset_id: str) -> str:
         """Get the schema of a Domo dataset."""
         try:
-            url = f"/data/v2/datasources/{dataset_id}/schemas/latest"
+            url = f"/v1/datasets/{dataset_id}"
             data = await self.make_request(url, "GET")
 
             if not data:
                 self.logger.warning("No data returned for dataset schema.")
                 return "Unable to fetch dataset schema."
 
-            return data
+            return data.get("schema", data)
         except Exception as e:
             self.logger.error(f"Error fetching dataset schema: {str(e)}")
             return f"Error fetching dataset schema: {str(e)}"
@@ -88,7 +111,7 @@ class DomoClient:
     async def query_dataset(self, dataset_id: str, sql: str) -> str:
         """Query a Domo dataset using SQL."""
         try:
-            url = f"/query/v1/execute/{dataset_id}"
+            url = f"/v1/datasets/query/execute/{dataset_id}"
             data = await self.make_request(url, "POST", data={"sql": sql})
 
             if not data:
@@ -103,35 +126,14 @@ class DomoClient:
     async def search_datasets(self, query: str) -> str:
         """Search for datasets in a Domo instance by name."""
         try:
-            url = "/data/ui/v3/datasources/search"
-            payload = {
-                "entities": ["DATASET"],
-                "filters": [
-                    {
-                        "field": "name_sort",
-                        "filterType": "wildcard",
-                        "query": f"*{query}*",
-                    }
-                ],
-                "combineResults": True,
-                "query": "*",
-                "count": 1,
-                "offset": 0,
-                "sort": {
-                    "isRelevance": False,
-                    "fieldSorts": [{"field": "create_date", "sortOrder": "DESC"}],
-                },
-            }
-            data = await self.make_request(url, "POST", data=payload)
+            url = f"/v1/datasets?limit=50&nameLike={query}"
+            data = await self.make_request(url, "GET")
 
             if not data:
                 self.logger.warning("No data returned for dataset search.")
                 return "Unable to search datasets."
 
-            datasets = [
-                {"id": ds["id"], "name": ds["name"]}
-                for ds in data.get("dataSources", [])
-            ]
+            datasets = [{"id": ds["id"], "name": ds["name"]} for ds in data]
             return datasets
         except Exception as e:
             self.logger.error(f"Error searching datasets: {str(e)}")
@@ -140,7 +142,7 @@ class DomoClient:
     async def list_roles(self) -> str:
         """List all roles in the Domo instance."""
         try:
-            url = "/authorization/v1/roles"
+            url = "/v1/roles"
             data = await self.make_request(url, "GET")
 
             if not data:
@@ -155,7 +157,7 @@ class DomoClient:
     async def create_role(self, role_data: dict) -> str:
         """Create a new role in the Domo instance."""
         try:
-            url = "/authorization/v1/roles"
+            url = "/v1/roles"
             data = await self.make_request(url, "POST", data=role_data)
 
             if not data:
@@ -170,7 +172,7 @@ class DomoClient:
     async def list_role_authorities(self, role_id: str) -> str:
         """List all authorities for a given role."""
         try:
-            url = f"/authorization/v1/roles/{role_id}/authorities"
+            url = f"/v1/roles/{role_id}/authorities"
             data = await self.make_request(url, "GET")
 
             if not data:

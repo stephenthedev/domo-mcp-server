@@ -11,11 +11,35 @@ A Model Context Protocol (MCP) server that connects to Domo API.
 
 ## Prerequisites
 
-- Python 3.11+ OR Docker
-- Visual Studio Code
-- Domo instance with:
-  - Developer access token
-  - Access to datasets to query
+- Python 3.11+
+- Domo instance with one of:
+  - **OAuth Client Credentials** (recommended) — client ID + secret from your Domo developer app
+  - **Developer access token** — personal access token from your Domo instance
+
+## Authentication
+
+### Option 1: OAuth Client Credentials (recommended)
+
+Set `DOMO_CLIENT_ID` and `DOMO_CLIENT_SECRET`. The server will automatically
+exchange them for an access token via `api.domo.com`. No `DOMO_HOST` needed.
+
+```json
+{
+  "DOMO_CLIENT_ID": "<your_client_id>",
+  "DOMO_CLIENT_SECRET": "<your_client_secret>"
+}
+```
+
+### Option 2: Developer Token
+
+Set `DOMO_DEVELOPER_TOKEN` and `DOMO_HOST` (your instance hostname, e.g. `acquia.domo.com`).
+
+```json
+{
+  "DOMO_DEVELOPER_TOKEN": "<your_developer_token>",
+  "DOMO_HOST": "<instance-name.domo.com>"
+}
+```
 
 ## Setup
 
